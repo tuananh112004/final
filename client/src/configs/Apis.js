@@ -23,7 +23,7 @@ export const authApis = () =>
     baseURL: BASE_URL,
     withCredentials: true,
     headers: {
-      Authorization: `Bearer ${cookie.load("token")}`,
+  Authorization: `Bearer ${cookie.load("tokenUser")}`,
     },
   });
 

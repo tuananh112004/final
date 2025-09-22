@@ -14,7 +14,7 @@ const Footer = () => {
           </Col>
           <Col md={6} className="text-md-end">
             <p className="mb-0">
-              © 2024 Manage Product. All rights reserved.
+              © 2025 Manage Product. All rights reserved.
             </p>
           </Col>
         </Row>

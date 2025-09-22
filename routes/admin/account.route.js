@@ -5,6 +5,7 @@ const uploadCloud = require("../../middlewares/admin/uploadCloud.middleware");
 const upload = multer();
 const controller = require("../../controllers/admin/account.controller");
 const permissionMiddleware = require("../../middlewares/client/permission.middleware");
+const validate = require('../../validates/admin/account.validate');
 
 // Routes cần quyền xem tài khoản
 router.get("/", permissionMiddleware.checkAccountPermission('view'), controller.index);
@@ -14,6 +15,7 @@ router.get("/create", permissionMiddleware.checkAccountPermission('create'), con
 router.post("/create",
             upload.single('avatar'),
             uploadCloud.upload,
+            validate.create,
             permissionMiddleware.checkAccountPermission('create'),
             controller.createPost);
 
@@ -22,6 +24,7 @@ router.get("/edit/:id", permissionMiddleware.checkAccountPermission('edit'), con
 router.patch("/edit/:id",
             upload.single('avatar'),
             uploadCloud.upload,
+            validate.update,
             permissionMiddleware.checkAccountPermission('edit'),
             controller.editPatch);
 

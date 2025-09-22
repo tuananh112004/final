@@ -16,7 +16,7 @@ block main
         each order in orders
           tr
             td= order._id
-            td= (order.userInfo && order.userInfo.name) ? order.userInfo.name : 'Ẩn'
+            td= (order.userInfo && (order.userInfo.fullName || order.userInfo.name)) ? (order.userInfo.fullName || order.userInfo.name) : 'Ẩn'
             td= order.totalAmount.toLocaleString()
             td= order.status
             td= order.createdAt ? order.createdAt.toLocaleString() : ''

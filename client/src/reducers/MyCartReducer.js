@@ -1,15 +1,15 @@
-import cookie from 'react-cookies'
-
 const MyCartReducer = (current, action) => {
     if (action.type === 'update') {
         let total = 0;
-
-        let cart = cookie.load('cart') || null;
-        if (cart) {
-            for (let x of Object.values(cart))
-                total += x['quantity'];
+        try {
+            const cart = JSON.parse(localStorage.getItem('cart') || '{}');
+            for (const x of Object.values(cart || {})) {
+                total += Number(x.quantity) || 0;
+            }
+        } catch (e) {
+            // fallback to zero on parse error
+            total = 0;
         }
-
         return total;
     }
 

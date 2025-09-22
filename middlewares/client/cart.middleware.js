@@ -1,16 +1,15 @@
 const Cart = require("../../models/cart.model");
+const { getCartCookieOptions } = require("../../helper/cookies");
 
 module.exports.cartId = async (req, res, next) => {
   let cart;
   if (!req.cookies.cartId) {
-    cart = new Cart();
-    await cart.save();
+  const payload = {};
+  if (req.user && req.user._id) payload.user_id = req.user._id;
+  cart = new Cart(payload);
+  await cart.save();
 
-    const expiresTime = 1000 * 60 * 60 * 24 * 365;
-
-    res.cookie("cartId", cart.id, {
-      expires: new Date(Date.now() + expiresTime)
-    });
+  res.cookie("cartId", cart.id, getCartCookieOptions());
   } else {
     cart = await Cart.findOne({
       _id: req.cookies.cartId
@@ -18,11 +17,11 @@ module.exports.cartId = async (req, res, next) => {
 
     // Nếu không tìm thấy cart, tạo mới
     if (!cart) {
-      cart = new Cart();
+      const payload = {};
+      if (req.user && req.user._id) payload.user_id = req.user._id;
+      cart = new Cart(payload);
       await cart.save();
-      res.cookie("cartId", cart.id, {
-        expires: new Date(Date.now() + 1000 * 60 * 60 * 24 * 365)
-      });
+      res.cookie("cartId", cart.id, getCartCookieOptions());
     }
   }
 

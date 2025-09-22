@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from 'react';
 import { Container, Row, Col, Card, Button, Form, Alert } from 'react-bootstrap';
 import { useNavigate } from 'react-router-dom';
 import { MyCartContext } from '../../../contexts/Contexts';
+import api, { endpoints } from '../../../configs/Apis';
 
 const CartPage = () => {
   const navigate = useNavigate();
@@ -9,9 +10,55 @@ const CartPage = () => {
   const [cartCounter, cartDispatch] = useContext(MyCartContext);
 
   useEffect(() => {
-    const cart = JSON.parse(localStorage.getItem('cart') || '{}');
-    const items = Object.values(cart);
-    setCartItems(items);
+    const load = async () => {
+      // Read local cart first as fallback
+      const local = JSON.parse(localStorage.getItem('cart') || '{}');
+      const localItems = Object.values(local);
+      setCartItems(localItems);
+
+      try {
+        // Try to load server cart and prefer it if it contains items
+        const res = await api.get(`${endpoints.cart}`);
+        if (res.data?.success) {
+          const serverCart = res.data.data?.cart;
+          if (serverCart && serverCart.products && serverCart.products.length > 0) {
+            // Map server cart products to client item shape
+            const items = serverCart.products.map((p) => ({
+              id: p.product_id,
+              title: p.productInfo?.title || p.title || '',
+              price: Number(p.productInfo?.priceNew ?? p.productInfo?.price ?? p.price ?? 0),
+              thumbnail: p.productInfo?.thumbnail || p.thumbnail || '',
+              quantity: Number(p.quantity) || 0,
+            }));
+            setCartItems(items);
+
+            // Keep localStorage in sync so Header (which reads localStorage) shows correct count
+            try {
+              const cartObj = {};
+              for (const it of items) {
+                cartObj[it.id] = {
+                  id: it.id,
+                  title: it.title,
+                  price: it.price,
+                  thumbnail: it.thumbnail,
+                  quantity: it.quantity,
+                };
+              }
+              localStorage.setItem('cart', JSON.stringify(cartObj));
+              // notify context so Header recalculates
+              try { cartDispatch({ type: 'update' }); } catch (e) {}
+            } catch (e) {
+              // ignore localStorage errors
+            }
+          }
+        }
+      } catch (err) {
+        // ignore server errors and keep local cart
+        console.warn('Could not fetch server cart, using local cart', err?.message || err);
+      }
+    };
+
+    load();
   }, [cartCounter]);
 
   const updateQuantity = (productId, newQuantity) => {
@@ -42,14 +89,49 @@ const CartPage = () => {
 
   const calculateSubtotal = () => {
     return cartItems.reduce((total, item) => {
-      return total + (item.price * item.quantity);
+      const price = Number(item.price ?? 0);
+      return total + (price * (Number(item.quantity) || 0));
     }, 0);
   };
 
   const handleCheckout = () => {
-    if (cartItems.length > 0) {
-      navigate('/checkout');
-    }
+    const doSyncAndNavigate = async () => {
+      // If local cart exists, sync to server before navigating to ensure checkout matches
+      const local = JSON.parse(localStorage.getItem('cart') || '{}');
+      const items = Object.values(local);
+
+      try {
+        const serverRes = await api.get(`${endpoints.cart}`);
+        const serverCart = serverRes.data?.data?.cart;
+        const serverQuantityByProductId = new Map(
+          (serverCart?.products || []).map((p) => [p.product_id, p.quantity])
+        );
+
+        // If there are local items, ensure they exist on server
+        if (items.length > 0) {
+          // Remove local cart only after we successfully sync
+          for (const it of items) {
+            const existsOnServer = serverQuantityByProductId.has(it.id);
+            if (existsOnServer) {
+              await api.put(`${endpoints.cart}/update/${it.id}/${it.quantity}`);
+            } else {
+              await api.post(`${endpoints.cart}/add/${it.id}`, { quantity: it.quantity });
+            }
+          }
+          // If sync succeeded, remove local cart to avoid duplicate next time
+          localStorage.removeItem('cart');
+        }
+      } catch (err) {
+        console.warn('Error syncing cart before checkout', err?.message || err);
+        // proceed anyway; CheckoutPage has its own sync as well
+      }
+
+      if (cartItems.length > 0 || Object.values(local).length > 0) {
+        navigate('/checkout');
+      }
+    };
+
+    doSyncAndNavigate();
   };
 
   if (cartItems.length === 0) {

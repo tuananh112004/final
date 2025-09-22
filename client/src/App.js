@@ -9,6 +9,9 @@ import CheckoutPage from "./components/pages/cart/CheckoutPage";
 import CheckoutSuccessPage from "./components/pages/cart/CheckoutSuccessPage";
 import LoginPage from "./components/pages/user/LoginPage";
 import RegisterPage from "./components/pages/user/RegisterPage";
+import ForgotPasswordPage from "./components/pages/user/ForgotPasswordPage";
+import VerifyOtpPage from "./components/pages/user/VerifyOtpPage";
+import ResetPasswordPage from "./components/pages/user/ResetPasswordPage";
 import SearchPage from "./components/pages/search/SearchPage";
 import SupportChatPage from "./components/pages/chat/SupportChatPage";
 import ChatbotToggle from "./components/shared/ChatbotToggle";
@@ -40,6 +43,9 @@ const App = () => {
               <Route path="/checkout/success/:id" element={<CheckoutSuccessPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/forgot-password/verify" element={<VerifyOtpPage />} />
+              <Route path="/forgot-password/reset" element={<ResetPasswordPage />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/support" element={<SupportChatPage />} />
               <Route path="/checkout/vnpay-return" element={<VnpayReturnPage />} />

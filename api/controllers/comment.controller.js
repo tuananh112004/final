@@ -1,7 +1,9 @@
+const mongoose = require('mongoose');
 const Comment = require("../../models/comment.model");
 const Product = require("../../models/product.model");
 const User = require("../../models/user.model");
-
+const logger = require('../../helper/logger');
+const rateLimiter = require('../../helper/rateLimiter');
 
 // Hàm kiểm tra comment có vi phạm hay không
 function checkCommentViolation(content) {
@@ -78,20 +80,28 @@ function checkCommentViolation(content) {
 
 // [POST] /api/comments/create
 module.exports.create = async (req, res) => {
-  console.log("Body nhận được:", req.body);
   try {
     const { content, product_id, rating, parent_id } = req.body;
-    console.log("User ID:", req.body);
     const user_id = req.user._id; // Lấy từ middleware auth
 
-    console.log("Product ID received:", product_id); // Debug log
-    
-    // Kiểm tra tất cả sản phẩm có ID này (không phân biệt status)
-    const allProducts = await Product.find({ _id: product_id });
-    console.log("All products with this ID:", allProducts.length);
-    allProducts.forEach(p => {
-      console.log("Product:", p.title, "Status:", p.status, "Deleted:", p.deleted);
-    });
+    // Rate limit: per user and per IP
+    const keyUser = `comment_user_${user_id}`;
+    const keyIP = `comment_ip_${req.ip}`;
+    if (!rateLimiter.allow(keyUser, 5, 60 * 1000) || !rateLimiter.allow(keyIP, 20, 60 * 1000)) {
+      logger.warn('Rate limit exceeded for user or IP', { user_id, ip: req.ip });
+      return res.status(429).json({ success: false, message: 'Quá nhiều yêu cầu, vui lòng thử lại sau' });
+    }
+
+    // Validate product_id
+    if (!product_id || !mongoose.Types.ObjectId.isValid(String(product_id))) {
+      return res.status(400).json({ success: false, message: "product_id không hợp lệ" });
+    }
+
+  logger.debug('Creating comment', { user_id, product_id, parent_id });
+
+  // Kiểm tra tất cả sản phẩm có ID này (không phân biệt status)
+  const allProducts = await Product.find({ _id: product_id });
+  logger.debug('Products found with ID', { count: allProducts.length });
     
     // Kiểm tra sản phẩm tồn tại
     const product = await Product.findOne({
@@ -100,7 +110,7 @@ module.exports.create = async (req, res) => {
       status: "active"
     });
 
-    console.log("Product found:", product ? product.title : "Not found"); // Debug log
+  logger.debug('Product lookup result', { found: !!product, title: product?.title });
 
     if (!product) {
       return res.status(404).json({
@@ -132,7 +142,7 @@ module.exports.create = async (req, res) => {
       }
     });
 
-    await newComment.save();
+  await newComment.save();
 
     // Populate thông tin user
     const commentWithUser = await Comment.findById(newComment._id)
@@ -140,6 +150,7 @@ module.exports.create = async (req, res) => {
 
     // Kiểm tra nếu comment bị từ chối
     if (violationCheck.isViolation) {
+      logger.info('Comment flagged by moderation', { commentId: newComment._id, user_id });
       res.status(201).json({
         success: true,
         message: "Bình luận đã được tạo nhưng đang chờ kiểm duyệt do phát hiện nội dung không phù hợp",
@@ -149,6 +160,7 @@ module.exports.create = async (req, res) => {
         moderationSource: violationCheck.source
       });
     } else {
+      logger.info('Comment created', { commentId: newComment._id, user_id });
       res.status(201).json({
         success: true,
         message: "Bình luận đã được tạo thành công",
@@ -158,7 +170,7 @@ module.exports.create = async (req, res) => {
     }
 
   } catch (error) {
-    console.error("Error creating comment:", error);
+    logger.error('Error creating comment', error);
     res.status(500).json({
       success: false,
       message: "Có lỗi xảy ra khi tạo bình luận",
@@ -170,13 +182,17 @@ module.exports.create = async (req, res) => {
 // [GET] /api/comments/product/:product_id
 module.exports.getByProduct = async (req, res) => {
   try {
-    const { product_id } = req.params;
+  const { product_id } = req.params;
     const { page = 1, limit = 10 } = req.query;
 
     const skip = (page - 1) * limit;
 
+    if (!product_id || !mongoose.Types.ObjectId.isValid(String(product_id))) {
+      return res.status(400).json({ success: false, message: "product_id không hợp lệ" });
+    }
+
     // Lấy comments của sản phẩm (chỉ comment cha, không lấy reply)
-    const comments = await Comment.find({
+  const comments = await Comment.find({
       product_id,
       parent_id: null,
       deleted: false,
@@ -187,21 +203,24 @@ module.exports.getByProduct = async (req, res) => {
     .skip(skip)
     .limit(parseInt(limit));
 
-    // Lấy replies cho mỗi comment
-    for (let comment of comments) {
-      const replies = await Comment.find({
-        parent_id: comment._id,
-        deleted: false,
-        status: "active"
-      })
+    // Lấy replies cho mỗi comment (optimized: fetch replies in one query)
+    const parentIds = comments.map(c => c._id);
+    const replies = await Comment.find({ parent_id: { $in: parentIds }, deleted: false, status: 'active' })
       .populate('user_id', 'fullName')
       .sort({ createdAt: 1 });
-      
-      comment.replies = replies;
+
+    const repliesByParent = replies.reduce((acc, r) => {
+      acc[r.parent_id] = acc[r.parent_id] || [];
+      acc[r.parent_id].push(r);
+      return acc;
+    }, {});
+
+    for (let comment of comments) {
+      comment.replies = repliesByParent[comment._id] || [];
     }
 
     // Đếm tổng số comments
-    const total = await Comment.countDocuments({
+  const total = await Comment.countDocuments({
       product_id,
       parent_id: null,
       deleted: false,

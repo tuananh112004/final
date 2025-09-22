@@ -5,6 +5,7 @@ const validate = require("../../validates/admin/product.validate");
 const multer  = require('multer')
 const uploadCloud = require("../../middlewares/admin/uploadCloud.middleware");
 const upload = multer();
+const fileValidator = require('../../middlewares/admin/fileValidator.middleware')();
 const permissionMiddleware = require("../../middlewares/client/permission.middleware");
 // Routes cần quyền xem sản phẩm
 router.get("/", permissionMiddleware.checkProductPermission('view'), controller.index);
@@ -14,6 +15,7 @@ router.get("/detail/:id", permissionMiddleware.checkProductPermission('view'), c
 router.get("/create", permissionMiddleware.checkProductPermission('create'), controller.createGet);
 router.post("/create",
             upload.single('thumbnail'),
+            fileValidator,
             uploadCloud.upload,
             validate.createPost,
             permissionMiddleware.checkProductPermission('create'),
@@ -24,6 +26,7 @@ router.post("/create",
 router.get("/edit/:id", permissionMiddleware.checkProductPermission('edit'), controller.edit);
 router.patch("/edit/:id",
             upload.single('thumbnail'),
+            fileValidator,
             uploadCloud.upload,
             validate.createPost,
             permissionMiddleware.checkProductPermission('edit'),

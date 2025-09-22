@@ -5,6 +5,7 @@ const productsHelper = require("../../helper/product");
 const { createPaymentUrl } = require("../../helper/vnpay");
 const crypto = require("crypto");
 const querystring = require("qs");
+const { getCartCookieOptions } = require("../../helper/cookies");
 
 // Tính tổng tiền (đã áp dụng giảm giá)
 function calculateTotalAmount(orderProducts) {
@@ -42,6 +43,23 @@ async function deductStockAndClearCart(orderDoc) {
   if (orderDoc.cart_id) {
     await Cart.updateOne({ _id: orderDoc.cart_id }, { products: [] });
   }
+}
+
+// Delete old cart and create a new one, set cookie on response
+async function rotateCart(oldCartId, res, userId) {
+  try {
+    if (oldCartId) {
+      await Cart.deleteOne({ _id: oldCartId });
+    }
+  } catch (err) {
+    // ignore deletion errors
+  }
+
+  const payload = {};
+  if (userId) payload.user_id = userId;
+  const newCart = new Cart(payload);
+  await newCart.save();
+  res.cookie("cartId", newCart.id, getCartCookieOptions());
 }
 
 module.exports.index = async (req, res) => {
@@ -153,6 +171,13 @@ module.exports.order = async (req, res) => {
 
     if (paymentMethod === "cod") {
       // Đơn hàng COD sẽ có status là 'cod_pending' khi tạo, chỉ chuyển sang 'paid' khi xác nhận giao hàng
+      // rotate cart: delete old cart and create a fresh one
+      try {
+        await rotateCart(cartId, res, req.user?._id);
+      } catch (err) {
+        // ignore rotate errors
+      }
+
       res.json({
         success: true,
         message: "Đặt hàng thành công! Đơn hàng đang chờ xác nhận thanh toán COD.",
@@ -186,6 +211,7 @@ module.exports.order = async (req, res) => {
       });
     }
   } catch (error) {
+    console.error("Checkout error:", error);
     res.status(500).json({
       success: false,
       message: "Lỗi server",
@@ -269,7 +295,21 @@ module.exports.vnpayReturn = async (req, res) => {
             return res.status(404).json({ success: false, message: "Không tìm thấy đơn hàng" });
           }
 
-          // Không đổi status, giữ nguyên 'vnpay_pending'. Chỉ xác nhận ở trang quản lý mới chuyển sang 'paid'.
+          // mark as paid? Currently system keeps 'vnpay_pending' and admin confirms.
+          // Deduct stock and clear cart products
+          try {
+            await deductStockAndClearCart(order);
+          } catch (err) {
+            // ignore
+          }
+
+          // rotate cart: delete old cart and create a fresh one (use cookie from request)
+          try {
+            await rotateCart(req.cookies.cartId, res, req.user?._id);
+          } catch (err) {
+            // ignore
+          }
+
           return res.redirect("http://localhost:3001/");
           // return res.json({
           //   success: true,

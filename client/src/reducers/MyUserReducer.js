@@ -5,7 +5,8 @@ const MyUserReducer = (current, action) => {
         case 'login':
             return action.payload;
         case 'logout':
-            cookie.remove('token');
+            // Server sets cookie name 'tokenUser' on successful login — remove same cookie on logout
+            cookie.remove('tokenUser');
             return null;
     }
 

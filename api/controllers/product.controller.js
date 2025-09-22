@@ -5,21 +5,22 @@ const ProductCategory = require("../../models/product-category.model");
 //[GET] /api/products
 module.exports.index = async (req, res) => {
   try {
-    const products = await Product.find({status: "active", deleted: false}).sort({position: "desc"});
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const skip = (page - 1) * limit;
+
+    const [products, total] = await Promise.all([
+      Product.find({ status: "active", deleted: false }).sort({ position: "desc" }).skip(skip).limit(limit),
+      Product.countDocuments({ status: "active", deleted: false })
+    ]);
+
     const newProducts = productsHelper.priceNewProducts(products);
 
-    res.json({
-      success: true,
-      data: {
-        products: newProducts
-      }
-    });
+    res.json({ success: true, data: { products: newProducts }, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "Lỗi server",
-      error: error.message
-    });
+    const logger = require('../../helper/logger');
+    logger.error('Error in products.index', error);
+    res.status(500).json({ success: false, message: "Lỗi server", error: error.message });
   }
 };
 
@@ -85,44 +86,35 @@ module.exports.category = async (req, res) => {
       });
     }
 
-    const getSubCategory = async (parentId) => {
-      const subs = await ProductCategory.find({
-        parent_id: parentId,
-        deleted: false,
-        status: "active"
-      });
-      let allSubs = [...subs];
-      for(const sub of subs){
-        const child = await getSubCategory(sub.id);
-        allSubs = allSubs.concat(child);
+    // Collect subcategories iteratively (BFS) to avoid recursion
+    const queue = [category.id];
+    const listSubCategoryID = [];
+    while (queue.length) {
+      const current = queue.shift();
+      const subs = await ProductCategory.find({ parent_id: current, deleted: false, status: 'active' }).select('_id');
+      for (const s of subs) {
+        queue.push(s._id);
+        listSubCategoryID.push(String(s._id));
       }
-      return allSubs;
     }
 
-    const listSubCategory = await getSubCategory(category.id);
-    const listSubCategoryID = listSubCategory.map(item=>item.id);
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const skip = (page - 1) * limit;
 
-    const products = await Product.find({
-      product_category_id: {$in: [category.id,...listSubCategoryID]},
-      status: "active",
-      deleted: false
-    }).sort({ position: "desc" });
+    const query = { product_category_id: { $in: [String(category.id), ...listSubCategoryID] }, status: 'active', deleted: false };
+    const [products, total] = await Promise.all([
+      Product.find(query).sort({ position: 'desc' }).skip(skip).limit(limit),
+      Product.countDocuments(query)
+    ]);
 
     const newProducts = productsHelper.priceNewProducts(products);
 
-    res.json({
-      success: true,
-      data: {
-        category: category,
-        products: newProducts
-      }
-    });
+    res.json({ success: true, data: { category, products: newProducts }, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "Lỗi server",
-      error: error.message
-    });
+    const logger = require('../../helper/logger');
+    logger.error('Error in products.category', error);
+    res.status(500).json({ success: false, message: "Lỗi server", error: error.message });
   }
 };
 

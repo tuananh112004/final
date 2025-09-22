@@ -1,31 +1,28 @@
+const rbac = require('../../helper/rbac');
+const logger = require('../../helper/logger');
+
 // Middleware kiểm tra quyền truy cập
 const checkPermission = (permission) => {
   return async (req, res, next) => {
     try {
-      const user = req.user;
-      
-      if (!user) {
-        return res.status(401).json({
-          success: false,
-          message: "Chưa đăng nhập"
-        });
+      // Validate requested permission format
+      if (!rbac.isValidPermission(permission)) {
+        logger.warn('Invalid permission format requested', { permission });
+        return res.status(400).json({ success: false, message: 'Invalid permission format' });
       }
+      const user = req.user;
+      if (!user) return res.status(401).json({ success: false, message: 'Chưa đăng nhập' });
 
-      // Kiểm tra quyền
-      if (!user.permission || !user.permission.includes(permission)) {
-        return res.status(403).json({
-          success: false,
-          message: "Bạn không có quyền truy cập chức năng này"
-        });
+      const permissionsSet = rbac.normalizePermissions(user.permission || user.permissions || []);
+      if (!rbac.allows(permissionsSet, permission)) {
+        logger.warn('Permission denied', { userId: user._id, required: permission });
+        return res.status(403).json({ success: false, message: 'Bạn không có quyền truy cập chức năng này' });
       }
 
       next();
     } catch (error) {
-      console.error('Permission check error:', error);
-      res.status(500).json({
-        success: false,
-        message: "Lỗi kiểm tra quyền truy cập"
-      });
+      logger.error('Permission check error:', error);
+      res.status(500).json({ success: false, message: 'Lỗi kiểm tra quyền truy cập' });
     }
   };
 };

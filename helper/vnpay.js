@@ -15,9 +15,6 @@ function sortObject(obj) {
 function createPaymentUrl(orderId, amount, orderInfo) {
   const date = new Date();
   const createDate = moment(date).format("YYYYMMDDHHmmss");
-  console.log("orderId"   , orderId);
-  console.log("amount"    , orderId.amount);
-  console.log("orderInfo" , orderId.orderInfo);
   const vnp_Params = {
     vnp_Version: "2.1.0",
     vnp_Command: "pay",
@@ -62,7 +59,6 @@ function createPaymentUrl(orderId, amount, orderInfo) {
   const signed = hmac.update(Buffer.from(signData, "utf-8")).digest("hex");
 
   const paymentUrl = `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?${queryString}&vnp_SecureHash=${signed}`;
-  console.log("Signature:", signed);
   return paymentUrl;
 }
 

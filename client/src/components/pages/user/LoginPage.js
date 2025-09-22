@@ -1,12 +1,13 @@
 import React, { useState, useContext } from 'react';
 import { Container, Row, Col, Card, Form, Button, Alert } from 'react-bootstrap';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { MyUserContext } from '../../../contexts/Contexts';
 import axios from '../../../configs/Apis';
 import cookie from 'react-cookies';
 
 const LoginPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [user, dispatch] = useContext(MyUserContext);
   const [formData, setFormData] = useState({
     email: '',
@@ -76,8 +77,9 @@ const LoginPage = () => {
           payload: response.data.data.user
         });
         
-        // Redirect to home page
-        navigate('/');
+  // Redirect back to origin or to home page
+  const from = location.state?.from || '/';
+  navigate(from);
       } else {
         setError(response.data.message || 'Đăng nhập thất bại');
       }

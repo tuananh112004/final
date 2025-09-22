@@ -1,102 +1,48 @@
-// const mongoose = require("mongoose");
-// const slug = require("mongoose-slug-updater");
-// mongoose.plugin(slug);
-// const productSchema = new mongoose.Schema({
-//     title: String,
-//     product_category_id:{
-//         type: String,
-//         default:""
-//     },
-//     description: String,
-//     price: Number,
-//     discountPercentage: Number,
-//     stock: Number,
-//     thumbnail: String,
-//     status: String,
-//     position: Number,
-//     featured: String,
-//     slug:{
-//         type: String,
-//         slug: "title",
-//         unique: true
-//     },
-//     deleted: {
-//         type: Boolean,
-//         default: false
-//     },
-//     createdBy: {
-//         account_id: String,
-//         createdAt: {
-//             type: Date,
-//             default: Date.now
-//         }
-//     },
-//     updatedBy: [
-//         {
-//             account_id: String,
-//             updatedAt: Date
-//         }
-//     ],
-//     deletedBy:{
-//         account_id: String,
-//         deletedAt: Date
-//     }, 
-//     });
-
-// const Product = mongoose.model("Product",productSchema,"products");
-
-// module.exports = Product;
-const mongoose = require("mongoose");
-const slug = require("mongoose-slug-updater");
+const mongoose = require('mongoose');
+const slug = require('mongoose-slug-updater');
 mongoose.plugin(slug);
+
 const productSchema = new mongoose.Schema({
-    title: String,
-    barcode: String,
-    product_category_id:{
-        type: String,
-        default:""
-    },
-    description: String,
-    price: Number,
-    discountPercentage: Number,
-    stock: Number,
+    title: { type: String, required: true, trim: true },
+    barcode: { type: String, unique: true, sparse: true, default: null, trim: true },
+    product_category_id: { type: mongoose.Schema.Types.Mixed, ref: 'ProductCategory', default: '' },
+    description: { type: String, default: '' },
+    price: { type: Number, min: 0, default: 0 },
+    discountPercentage: { type: Number, min: 0, max: 100, default: 0 },
+    stock: { type: Number, min: 0, default: 0 },
     thumbnail: String,
-    status: String,
-    position: Number,
+    status: { type: String, enum: ['active', 'inactive', 'out-of-stock'], default: 'active' },
+    position: { type: Number, default: 0 },
     featured: String,
-    slug:{
-        type: String,
-        slug: "title",
-        unique: true
-    },
-    deleted: {
-        type: Boolean,
-        default: false
-    },
-    // Optional embeddings vector for semantic search (array of floats)
-    embedding: {
-        type: [Number],
-        default: []
-    },
+    slug: { type: String, slug: 'title', unique: true },
+    deleted: { type: Boolean, default: false },
+    embedding: { type: [Number], default: [], index: true },
     createdBy: {
-        account_id: String,
-        createdAt: {
-            type: Date,
-            default: Date.now
-        }
+        account_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Account' },
+        createdAt: { type: Date, default: Date.now }
     },
     updatedBy: [
         {
-            account_id: String,
+            account_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Account' },
             updatedAt: Date
         }
     ],
-    deletedBy:{
-        account_id: String,
+    deletedBy: {
+        account_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Account' },
         deletedAt: Date
-    }, 
-    });
+    }
+}, { timestamps: true });
 
-const Product = mongoose.model("Product",productSchema,"products");
+
+productSchema.methods.getCategoryIdString = function() {
+    const v = this.product_category_id;
+    if (!v) return '';
+    if (typeof v === 'string') return v;
+    if (v._id) return String(v._id);
+    if (v.toString) return String(v);
+    return '';
+}
+
+const Product = mongoose.model('Product', productSchema, 'products');
 
 module.exports = Product;

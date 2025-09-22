@@ -1,6 +1,7 @@
 const axios = require('axios');
 const Product = require('../models/product.model');
 const ProductCategory = require('../models/product-category.model');
+const logger = require('./logger');
 
 class AIChatbotHelper {
     constructor() {
@@ -30,7 +31,7 @@ class AIChatbotHelper {
         try {
             const apiKey = process.env.GOOGLE_API_KEY;
             if (!apiKey) {
-                console.error("Google Gemini: API key missing");
+                logger.error('Google Gemini: API key missing');
                 return null;
             }
 
@@ -55,18 +56,33 @@ class AIChatbotHelper {
                 }
             }
 
+            // Allow controlling Gemini response length via env:
+            // - If GEMINI_NO_LIMIT=true, set a large maxOutputTokens (or GEMINI_MAX_OUTPUT_TOKENS if provided)
+            // - Otherwise, if GEMINI_MAX_OUTPUT_TOKENS is set, use that value
             const payload = { contents };
-            console.log("[Gemini] Payload:", JSON.stringify(payload, null, 2));
+            try {
+                const noLimit = String(process.env.GEMINI_NO_LIMIT || '').toLowerCase() === 'true';
+                const envMax = process.env.GEMINI_MAX_OUTPUT_TOKENS && Number(process.env.GEMINI_MAX_OUTPUT_TOKENS);
+                if (noLimit) {
+                    payload.response = { maxOutputTokens: envMax || 32768 };
+                } else if (envMax && !isNaN(envMax) && envMax > 0) {
+                    payload.response = { maxOutputTokens: envMax };
+                }
+            } catch (e) {
+                // ignore env parsing errors and proceed with default payload
+            }
+            logger.debug('[Gemini] Payload prepared', { length: (payload.contents || []).length });
 
-            const resp = await axios.post(url, payload, {
-                headers: { "Content-Type": "application/json" }
+            const resp = await this._postWithRetry(url, payload, {
+                headers: { 'Content-Type': 'application/json' }
             });
 
-            console.log("[Gemini] Response:", JSON.stringify(resp.data, null, 2));
+            logger.debug('[Gemini] Response received', { status: resp.status });
 
             return resp.data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
         } catch (e) {
-            console.error("Google Gemini call failed:", e.response?.data || e.message || e);
+            // Prefer structured details when available
+            logger.error('Google Gemini call failed', e.response ? { status: e.response.status, data: e.response.data } : { message: e.message });
             return null;
         }
     }
@@ -77,7 +93,7 @@ class AIChatbotHelper {
         try {
             const apiKey = process.env.GOOGLE_API_KEY;
             if (!apiKey) {
-                console.warn('Embedding API key missing');
+                logger.warn('Embedding API key missing');
                 return null;
             }
 
@@ -96,20 +112,43 @@ class AIChatbotHelper {
                 input: text
             };
 
-            const resp = await axios.post(url, payload, {
+            const resp = await this._postWithRetry(url, payload, {
                 headers: { 'Content-Type': 'application/json' }
             });
 
             // Normalize many possible response shapes
             const emb = resp.data?.embedding || resp.data?.embeddings || resp.data?.data?.[0]?.embedding || resp.data?.results?.[0]?.embedding;
             if (!emb) {
-                console.warn('No embedding returned from embed API', resp.data);
+                logger.warn('No embedding returned from embed API', { url, data: resp.data });
                 return null;
             }
             return emb;
         } catch (e) {
-            console.error('Embedding API call failed:', e.message || e);
+            logger.error('Embedding API call failed', e.response ? { status: e.response.status, data: e.response.data } : { message: e.message });
             return null;
+        }
+    }
+
+    // Generic POST with retry/backoff for flaky external AI endpoints
+    async _postWithRetry(url, payload, config = {}) {
+        const maxRetries = Number(process.env.AI_API_RETRIES || 2);
+        const baseDelay = Number(process.env.AI_API_RETRY_DELAY_MS || 250);
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            try {
+                const resp = await axios.post(url, payload, { timeout: Number(process.env.AI_API_TIMEOUT_MS || 10000), ...config });
+                return resp;
+            } catch (err) {
+                const status = err.response?.status;
+                const isRetryable = !err.response || (status >= 500 && status < 600) || err.code === 'ECONNABORTED';
+                logger.warn(`AI API call failed (attempt ${attempt + 1}/${maxRetries + 1})`, err.response ? { status, data: err.response.data } : { code: err.code, message: err.message });
+                if (!isRetryable || attempt === maxRetries) {
+                    // bubble up final failure
+                    throw err;
+                }
+                const delay = baseDelay * Math.pow(2, attempt);
+                await new Promise(r => setTimeout(r, delay));
+            }
         }
     }
 
@@ -138,8 +177,11 @@ class AIChatbotHelper {
         try {
             if (!queryEmbedding || queryEmbedding.length === 0) return [];
 
-            // Load candidates that have embeddings
-            const candidates = await Product.find({ embedding: { $exists: true, $ne: [] }, deleted: false, status: 'active' }).lean();
+            // Load candidates that have embeddings. Do not filter out by `status` here so
+            // that items which are out-of-stock or have a different status can still be
+            // considered for RAG context (we keep `deleted: false`). This helps the
+            // chatbot surface relevant products even if stock == 0.
+            const candidates = await Product.find({ embedding: { $exists: true, $ne: [] }, deleted: false }).lean();
 
             const scored = candidates.map(p => {
                 const score = this._cosineSimilarity(queryEmbedding, (p.embedding || []));
@@ -149,7 +191,7 @@ class AIChatbotHelper {
             scored.sort((a, b) => b.score - a.score);
             return scored.slice(0, topK).map(s => ({ ...s.product, _similarity: s.score }));
         } catch (e) {
-            console.error('findNearestByEmbedding failed:', e);
+            logger.error('findNearestByEmbedding failed', { message: e.message || e });
             return [];
         }
     }
@@ -167,7 +209,7 @@ class AIChatbotHelper {
             await Product.updateOne({ _id: product._id }, { $set: { embedding: emb } });
             return emb;
         } catch (e) {
-            console.error('ensureProductEmbedding failed:', e);
+            logger.error('ensureProductEmbedding failed', { message: e.message || e });
             return null;
         }
     }
@@ -176,6 +218,46 @@ class AIChatbotHelper {
     async generateRAGProductAnswer(userQuestion, options = {}) {
         try {
             const topK = options.topK || 5;
+            // Special-case: if user asked for all products, return the full list directly
+            const qLower = (userQuestion || '').toLowerCase();
+            if ((/tất cả|tat ca|danh sách|danh sach/i).test(qLower) && (/sản phẩm|san pham|sp/i).test(qLower)) {
+                try {
+                    const all = await Product.find({ deleted: false }).sort({ featured: -1, position: 1 }).lean();
+                    if (!all || all.length === 0) return 'Không tìm thấy sản phẩm nào trong kho.';
+                    const lines = all.map(p => {
+                        const stockLabel = (p.stock === undefined || p.stock === null) ? '' : (p.stock > 0 ? '' : ' (hết hàng)');
+                        return `${p.title} (ID: ${p._id})${stockLabel}`;
+                    });
+                    return `Danh sách sản phẩm:\n${lines.join('\n')}`;
+                } catch (e) {
+                    logger.error('Failed to fetch all products for all-products query', { message: e.message || e });
+                }
+            }
+
+            // Milk-specific quick response: if user asks about 'sữa' or common milk brands,
+            // return matching products directly (ignore status so we include stocked/out-of-stock items).
+            if (/(\b|\s)(sữa|milo|ovaltine|milk)(\b|\s)/i.test(userQuestion || '')) {
+                try {
+                    const milkRegex = /sữa|milo|ovaltine|milk/i;
+                    const milkProducts = await Product.find({
+                        deleted: false,
+                        $or: [
+                            { title: { $regex: milkRegex } },
+                            { description: { $regex: milkRegex } }
+                        ]
+                    }).sort({ featured: -1, position: 1 }).lean();
+
+                    if (milkProducts && milkProducts.length > 0) {
+                        const lines = milkProducts.map(p => {
+                            const stockLabel = (p.stock === undefined || p.stock === null) ? '' : (p.stock > 0 ? '' : ' (hết hàng)');
+                            return `${p.title} (ID: ${p._id})${stockLabel}`;
+                        });
+                        return `Tôi xin lỗi, hiện tại chúng tôi ${milkProducts.some(p=>p.stock>0)?'có':'không có'} sữa trong kho. Danh sách: \n${lines.join('\n')}`;
+                    }
+                } catch (e) {
+                    logger.error('Milk quick-response failed', { message: e.message || e });
+                }
+            }
             const queryEmb = await this._callEmbeddingAPI(userQuestion);
             let results = [];
 
@@ -194,13 +276,17 @@ class AIChatbotHelper {
             // Final fallback: if still empty, include top active products so Gemini has context to answer
             if (!results || results.length === 0) {
                 try {
-                    const top = await Product.find({ deleted: false, status: 'active' }).sort({ featured: -1, position: 1 }).limit(topK).lean();
+                    // Final fallback: include all non-deleted products (don't require status 'active')
+                    // so the assistant can reference products that may be out-of-stock or have
+                    // a different status. Downstream logic (presentation) can still hide/show
+                    // stock information if needed.
+                    const top = await Product.find({ deleted: false }).sort({ featured: -1, position: 1 }).limit(topK).lean();
                     if (top && top.length > 0) {
                         results = top.map(p => ({ ...p }));
-                        console.warn('RAG fallback: using top active products as context');
+                        logger.warn('RAG fallback: using top active products as context');
                     }
                 } catch (e) {
-                    console.error('Final fallback fetching top products failed:', e);
+                    logger.error('Final fallback fetching top products failed', { message: e.message || e });
                 }
             }
 
@@ -249,9 +335,9 @@ class AIChatbotHelper {
                         return a.sugar - b.sugar;
                     });
                     results = parsed.slice(0, topK).map(p => ({ ...p.product, _sugar: p.sugar }));
-                } catch (e) {
-                    console.error('Nutrition fallback failed:', e);
-                }
+                    } catch (e) {
+                        logger.error('Nutrition fallback failed', { message: e.message || e });
+                    }
             }
 
             // Build the context string
@@ -269,15 +355,38 @@ class AIChatbotHelper {
             system += context;
             system += '\n\nHãy trả lời ngắn gọn, chính xác và nếu có thể dẫn nguồn bằng ID sản phẩm.';
 
+            // If Gemini API key is not configured, skip external call and return
+            // a local summary built from `results` so the chatbot still responds.
+            if (!process.env.GOOGLE_API_KEY) {
+                if (!results || results.length === 0) return 'Xin lỗi, tôi chưa có đủ dữ liệu để trả lời câu hỏi này.';
+                const lines = results.map(p => {
+                    const stockLabel = (p.stock === undefined || p.stock === null) ? '' : (p.stock > 0 ? ' (Còn hàng)' : ' (Hết hàng)');
+                    return `- ${p.title} (ID: ${p._id})${stockLabel}` + (p.price ? ` - ${p.price.toLocaleString('vi-VN')}đ` : '');
+                });
+                return `Các sản phẩm phù hợp:
+${lines.join('\n')}`;
+            }
+
             // _callChatAPI expects { system, messages } where messages is an array of { role, content }
             const reply = await this._callChatAPI({
                 system,
                 messages: [{ role: 'user', content: userQuestion }]
             });
             if (reply) return reply;
+
+            // If Gemini returns no reply but we have results, fall back to local summary
+            if (results && results.length > 0) {
+                const lines = results.map(p => {
+                    const stockLabel = (p.stock === undefined || p.stock === null) ? '' : (p.stock > 0 ? ' (Còn hàng)' : ' (Hết hàng)');
+                    return `- ${p.title} (ID: ${p._id})${stockLabel}` + (p.price ? ` - ${p.price.toLocaleString('vi-VN')}đ` : '');
+                });
+                return `Các sản phẩm phù hợp:
+${lines.join('\n')}`;
+            }
+
             return null;
         } catch (e) {
-            console.error('generateRAGProductAnswer failed:', e);
+            logger.error('generateRAGProductAnswer failed', { message: e.message || e });
             return null;
         }
     }
@@ -331,7 +440,7 @@ class AIChatbotHelper {
             const products = await Product.find(searchQuery).sort({ featured: -1, position: 1 }).limit(topK);
             return products;
         } catch (error) {
-            console.error('Error searching products:', error);
+            logger.error('Error searching products', { message: error.message || error });
             return [];
         }
     }
@@ -357,7 +466,7 @@ class AIChatbotHelper {
                 
             return categories;
         } catch (error) {
-            console.error('Error searching categories:', error);
+            logger.error('Error searching categories', { message: error.message || error });
             return [];
         }
     }
@@ -390,7 +499,7 @@ class AIChatbotHelper {
                 
             return recommendations;
         } catch (error) {
-            console.error('Error getting recommendations:', error);
+            logger.error('Error getting recommendations', { message: error.message || error });
             return [];
         }
     }
@@ -654,11 +763,14 @@ async analyzeIntent(message) {
         const productEntity = entities.find(e => e.type === this.entities.PRODUCT_NAME);
         // If user asked for all products, return top products
         if (productEntity && productEntity.value === '__ALL_PRODUCTS__') {
-            const topProducts = await this.searchProducts('', {}, { topK: 10 });
-            if (topProducts.length > 0) {
-                let response = `Đây là một số sản phẩm hiện có trong cửa hàng:\n\n`;
-                topProducts.forEach((product, index) => {
-                    response += `${index + 1}. ${product.title} - ${product.price.toLocaleString('vi-VN')}đ`;
+            // Return the full product list for chat queries asking for "all products".
+            // We deliberately do not require status:'active' here so the chat can
+            // list items that are out-of-stock or have a different status.
+            const allProducts = await Product.find({ deleted: false }).sort({ featured: -1, position: 1 }).lean();
+            if (allProducts && allProducts.length > 0) {
+                let response = `Đây là danh sách tất cả sản phẩm hiện có trong cửa hàng:\n\n`;
+                allProducts.forEach((product, index) => {
+                    response += `${index + 1}. ${product.title} - ${product.price ? product.price.toLocaleString('vi-VN') + 'đ' : '0đ'}`;
                     if (product.stock > 0) response += ` (Còn hàng)`; else response += ` (Hết hàng)`;
                     response += '\n';
                 });
@@ -895,6 +1007,21 @@ async generateNutritionInfo(productName) {
     async generateResponse(intentAnalysis, context = {}) {
         try {
             const userQ = context.originalMessage || context.userMessage || '';
+            // debug log incoming message and detected intent
+            try { logger.info('generateResponse called', { userQ, intentAnalysis }); } catch (e) {}
+
+            // If upstream intent analysis explicitly requested ALL_PRODUCTS, delegate to product search response
+            try {
+                if (intentAnalysis && intentAnalysis.intent === this.intents.PRODUCT_SEARCH) {
+                    const ent = (intentAnalysis.entities || []).find(e => e.type === this.entities.PRODUCT_NAME && e.value === '__ALL_PRODUCTS__');
+                    if (ent) {
+                        // directly return the product search response (lists all products)
+                        return await this.generateProductSearchResponse([{ type: this.entities.PRODUCT_NAME, value: '__ALL_PRODUCTS__' }]);
+                    }
+                }
+            } catch (e) {
+                logger.warn('generateResponse: special-case all-products handling failed', { message: e.message || e });
+            }
             // Lấy embedding của câu hỏi, so sánh với embedding sản phẩm, lấy top-k
             const topK = 5;
             const queryEmb = await this._callEmbeddingAPI(userQ);
@@ -929,7 +1056,7 @@ async generateNutritionInfo(productName) {
             if (reply) return reply;
             return 'Xin lỗi, tôi chưa có đủ dữ liệu để trả lời câu hỏi này.';
         } catch (e) {
-            console.error('generateResponse failed:', e);
+            logger.error('generateResponse failed', { message: e.message || e });
             return 'Xin lỗi, tôi chưa có đủ dữ liệu để trả lời câu hỏi này.';
         }
     }

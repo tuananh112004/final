@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Container, Row, Col, Card, Form, Button, Alert } from "react-bootstrap";
+import { Container, Row, Col, Card, Form, Button, Alert, Spinner } from "react-bootstrap";
 import api, { endpoints } from "../../../configs/Apis";
 import { useNavigate } from "react-router-dom";
 
@@ -42,6 +42,11 @@ const CheckoutPage = () => {
 
         // Lấy chi tiết giỏ hàng đã tính khuyến mãi/tổng tiền từ server
         const res = await api.get(`${endpoints.checkout}`);
+        if (res.status === 401 || res.status === 403) {
+          // Chưa đăng nhập hoặc bị khóa -> chuyển tới trang đăng nhập, nhớ đường dẫn hiện tại để redirect lại
+          navigate('/login', { state: { from: '/checkout' } });
+          return;
+        }
         if (res.data?.success) {
           console.log("resssssssssssssssssssss", res.data.data.cart);
           setCart(res.data.data.cart);
@@ -49,6 +54,11 @@ const CheckoutPage = () => {
           setError(res.data?.message || "Không thể tải giỏ hàng");
         }
       } catch (e) {
+        // Nếu server trả 401 trong trường hợp exception (axios throws), xử lý redirect
+        if (e.response && (e.response.status === 401 || e.response.status === 403)) {
+          navigate('/login', { state: { from: '/checkout' } });
+          return;
+        }
         setError(e.response?.data?.message || e.message || "Lỗi tải giỏ hàng");
       } finally {
         setLoading(false);
@@ -67,21 +77,44 @@ const CheckoutPage = () => {
     e.preventDefault();
     setError("");
     try {
+      setLoading(true);
       const res = await api.post(`${endpoints.checkout}`, form);
+      if (res.status === 401 || res.status === 403) {
+        navigate('/login', { state: { from: '/checkout' } });
+        return;
+      }
+      console.log("checkout response:", res?.data);
       if (res.data?.success) {
-        const data = res.data.data;
+        const data = res.data.data || {};
+        // orderId may be in different shapes depending on server
+        const orderId = data.orderId || (data.order && data.order._id) || null;
         if (form.paymentMethod === "cod") {
           // Dọn giỏ hàng local sau khi đặt COD thành công
           localStorage.removeItem("cart");
-          navigate(`/checkout/success/${data.orderId}`);
+          if (orderId) {
+            navigate(`/checkout/success/${orderId}`);
+          } else {
+            // fallback navigation
+            navigate(`/checkout/success`);
+          }
         } else if (form.paymentMethod === "vnpay" && data.paymentUrl) {
+          // Redirect to payment gateway
           window.location.href = data.paymentUrl;
+        } else {
+          setError("Phương thức thanh toán không hợp lệ hoặc thiếu paymentUrl");
         }
       } else {
         setError(res.data?.message || "Đặt hàng thất bại");
       }
     } catch (e) {
+      if (e.response && (e.response.status === 401 || e.response.status === 403)) {
+        navigate('/login', { state: { from: '/checkout' } });
+        return;
+      }
       setError(e.response?.data?.message || e.message || "Đặt hàng thất bại");
+    }
+    finally {
+      setLoading(false);
     }
   };
 
@@ -191,8 +224,14 @@ const CheckoutPage = () => {
                   <div>
                     <strong>Tổng đơn hàng: </strong>${cart.totalPrice}
                   </div>
-                  <Button type="submit" variant="success">
-                    ĐẶT HÀNG
+                  <Button type="submit" variant="success" disabled={loading}>
+                    {loading ? (
+                      <>
+                        <Spinner as="span" animation="border" size="sm" role="status" aria-hidden="true" /> ĐANG XỬ LÝ
+                      </>
+                    ) : (
+                      "ĐẶT HÀNG"
+                    )}
                   </Button>
                 </div>
               </Form>

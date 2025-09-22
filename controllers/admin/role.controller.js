@@ -1,5 +1,6 @@
 const Role = require("../../models/role.model");
 const systemConfig = require("../../config/system");
+const { normalizePermissions, isValidPermission } = require("../../helper/rbac");
 
 //[GET] /admin/roles
 module.exports.index = async (req,res)=>{
@@ -20,7 +21,21 @@ module.exports.create = async (req,res)=>{
 
 //[POST] /admin/roles/create
 module.exports.createPost = async (req,res)=>{
-    console.log(req.body);
+    // debug removed
+    // normalize permissions if provided
+    if (req.body.permission) {
+        try {
+            const perms = Array.isArray(req.body.permission)
+                ? req.body.permission
+                : JSON.parse(req.body.permission);
+            // normalizePermissions already filters invalids, but keep safe-check
+            const norm = Array.from(normalizePermissions(perms));
+            req.body.permission = norm.filter(p => isValidPermission(p));
+        } catch (err) {
+            req.body.permission = [];
+        }
+    }
+
     const newRole = new Role(req.body);
     await newRole.save();
     res.redirect(`/${systemConfig.prefixAdmin}/roles`);
@@ -30,7 +45,7 @@ module.exports.createPost = async (req,res)=>{
 module.exports.edit = async (req,res)=>{
     const id = req.params.id;
     const record = await Role.findOne({_id:id,deleted: false});
-    // console.log(record);
+    // debug removed
     // res.send("123");
     res.render("admin/pages/roles/edit",{
         pageTitle:"Tong quan",
@@ -42,6 +57,19 @@ module.exports.edit = async (req,res)=>{
 //[PATCH] /admin/roles/edit/:id
 module.exports.editPatch = async (req,res)=>{
     const id = req.params.id;
+    // normalize permissions if present
+    if (req.body.permission) {
+        try {
+            const perms = Array.isArray(req.body.permission)
+                ? req.body.permission
+                : JSON.parse(req.body.permission);
+            const norm = Array.from(normalizePermissions(perms));
+            req.body.permission = norm.filter(p => isValidPermission(p));
+        } catch (err) {
+            req.body.permission = [];
+        }
+    }
+
     const record = await Role.updateOne({_id:id},req.body);
     res.redirect("back");
 }
@@ -56,18 +84,24 @@ module.exports.permission = async (req,res)=>{
 }
 //[PATCH] /admin/roles/permission
 module.exports.permissionPatch = async (req,res)=>{
-    console.log(req.body);
-    const permissions = JSON.parse(req.body.permissions);
-    console.log(permissions);
-    for(item of permissions){
+    // debug removed
+    let permissions = [];
+    try {
+        permissions = JSON.parse(req.body.permissions);
+        if (!Array.isArray(permissions)) permissions = [];
+    } catch (err) {
+        permissions = [];
+    }
+
+    for (const item of permissions){
+        const perms = Array.isArray(item.permission)
+            ? item.permission
+            : (typeof item.permission === 'string' ? JSON.parse(item.permission) : []);
+        const norm = Array.from(normalizePermissions(perms)).filter(p => isValidPermission(p));
         await Role.updateOne(
-            {
-                _id: item.id
-            },
-            {
-                permission: item.permission
-            }
-        )
+            { _id: item.id },
+            { permission: norm }
+        );
     }
     res.redirect("back");
 }

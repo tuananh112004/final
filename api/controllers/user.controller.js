@@ -2,174 +2,10 @@ const generate = require("../../helper/generate");
 const User = require("../../models/user.model");
 const Cart = require("../../models/cart.model");
 const ForgotPassword = require("../../models/forgotPassword.model");
-const md5 = require("md5");
+const bcrypt = require('bcryptjs');
 const sendMailHelper = require("../../helper/sendmail");
+const { getDefaultCookieOptions } = require("../../helper/cookies");
 
-// Centralize cookie options to ensure set and clear use identical attributes
-function getTokenCookieOptions() {
-  const isProduction = process.env.NODE_ENV === "production";
-  const options = {
-    path: "/",
-    httpOnly: true,
-    sameSite: isProduction ? "lax" : "lax",
-  };
-  if (isProduction) {
-    options.secure = true;
-  }
-  if (process.env.COOKIE_DOMAIN) {
-    options.domain = process.env.COOKIE_DOMAIN;
-  }
-  return options;
-}
-
-// //[POST] /api/user/register
-// module.exports.registerPost = async (req, res) => {
-//   try {
-//     const exitEmail = await User.findOne({
-//       email: req.body.email,
-//       deleted: false
-//     });
-    
-//     if(exitEmail){
-//       return res.status(400).json({
-//         success: false,
-//         message: "Email đã tồn tại"
-//       });
-//     }
-    
-//     req.body.password = md5(req.body.password);
-//     const user = new User(req.body);
-//     user.statusOnline = "online";
-//     await user.save();
-    
-//     res.cookie("tokenUser", user.tokenUser, getTokenCookieOptions());
-
-//     res.json({
-//       success: true,
-//       message: "Đăng ký thành công",
-//       data: {
-//         user: {
-//           id: user._id,
-//           email: user.email,
-//           fullName: user.fullName,
-//           tokenUser: user.tokenUser
-//         }
-//       }
-//     });
-//   } catch (error) {
-//     res.status(500).json({
-//       success: false,
-//       message: "Lỗi server",
-//       error: error.message
-//     });
-//   }
-// };
-
-//[POST] /api/user/login
-// module.exports.loginPost = async (req, res) => {
-//   try {
-//     const user = await User.findOne({
-//       email: req.body.email,
-//       deleted: false
-//     });
-    
-//     if(!user){
-//       return res.status(400).json({
-//         success: false,
-//         message: "Email không tồn tại"
-//       });
-//     }
-    
-//     if(md5(req.body.password) != user.password){
-//       return res.status(400).json({
-//         success: false,
-//         message: "Sai mật khẩu"
-//       });
-//     }
-    
-//     if(user.status == "inactive"){
-//       return res.status(400).json({
-//         success: false,
-//         message: "Tài khoản đang bị khóa"
-//       });
-//     }
-    
-//     res.cookie("tokenUser", user.tokenUser, getTokenCookieOptions());
-    
-//     await User.updateOne(
-//       {
-//         _id: user.id
-//       },
-//       {
-//         statusOnline: "online"
-//       }
-//     );
-    
-//     _io.once('connection', (socket) => {
-//       socket.broadcast.emit("SERVER_RETURN_ONLINE_STATUS", user.id);
-//     });
-
-//     await Cart.updateOne({
-//       _id: req.cookies.cartId
-//     },
-//     {
-//       user_id: user.id
-//     });
-
-//     res.json({
-//       success: true,
-//       message: "Đăng nhập thành công",
-//       data: {
-//         user: {
-//           id: user._id,
-//           email: user.email,
-//           fullName: user.fullName,
-//           tokenUser: user.tokenUser
-//         }
-//       }
-//     });
-//   } catch (error) {
-//     res.status(500).json({
-//       success: false,
-//       message: "Lỗi server",
-//       error: error.message
-//     });
-//   }
-// };
-
-//[POST] /api/user/logout
-// module.exports.logout = async (req, res) => {
-//   try {
-//     // clear must use the same options (path/domain/sameSite/secure) as set
-//     res.clearCookie("tokenUser", getTokenCookieOptions());
-    
-//     if (res.locals.user) {
-//       await User.updateOne(
-//         {
-//           _id: res.locals.user.id
-//         },
-//         {
-//           statusOnline: "offline"
-//         }
-//       );
-      
-//       _io.once('connection', (socket) => {
-//         socket.broadcast.emit("SERVER_RETURN_OFFLINE_STATUS", res.locals.user.id);
-//       });
-//     }
-
-//     res.json({
-//       success: true,
-//       message: "Đăng xuất thành công"
-//     });
-//   } catch (error) {
-//     res.status(500).json({
-//       success: false,
-//       message: "Lỗi server",
-//       error: error.message
-//     });
-//   }
-// };
 // [POST] /api/user/register
 module.exports.registerPost = async (req, res) => {
   try {
@@ -178,12 +14,12 @@ module.exports.registerPost = async (req, res) => {
       return res.status(400).json({ success: false, message: "Email đã tồn tại" });
     }
 
-    req.body.password = md5(req.body.password);
+  req.body.password = await bcrypt.hash(req.body.password, 10);
     const user = new User(req.body);
     user.statusOnline = "online";
     await user.save();
 
-    res.cookie("tokenUser", user.tokenUser, getTokenCookieOptions());
+  res.cookie("tokenUser", user.tokenUser, getDefaultCookieOptions());
 
     res.json({
       success: true,
@@ -207,12 +43,12 @@ module.exports.loginPost = async (req, res) => {
   try {
     const user = await User.findOne({ email: req.body.email, deleted: false });
     if (!user) return res.status(400).json({ success: false, message: "Email không tồn tại" });
-    if (md5(req.body.password) != user.password)
+    if (!(await bcrypt.compare(req.body.password, user.password)))
       return res.status(400).json({ success: false, message: "Sai mật khẩu" });
     if (user.status == "inactive")
       return res.status(400).json({ success: false, message: "Tài khoản đang bị khóa" });
 
-    res.cookie("tokenUser", user.tokenUser, getTokenCookieOptions());
+  res.cookie("tokenUser", user.tokenUser, getDefaultCookieOptions());
 
     await User.updateOne({ _id: user.id }, { statusOnline: "online" });
     _io.once("connection", (socket) => {
@@ -241,9 +77,9 @@ module.exports.loginPost = async (req, res) => {
 // [POST] /api/user/logout
 module.exports.logout = async (req, res) => {
   try {
-    console.log("Cookie trước khi clear:", req.cookies.tokenUser);
-    res.clearCookie("tokenUser", getTokenCookieOptions());
-    console.log("Đã gửi header clear cookie");
+    
+  res.clearCookie("tokenUser", getDefaultCookieOptions());
+
 
     if (res.locals.user) {
       await User.updateOne({ _id: res.locals.user.id }, { statusOnline: "offline" });
@@ -273,25 +109,30 @@ module.exports.forgotPasswordPost = async (req, res) => {
       });
     }
     
-    //Tạo mã OTP và lưu vào collection
+    // Tạo mã OTP và lưu vào collection (expireAt = now + 3 phút)
     const otp = generate.generateRandomNumber(6);
 
     const forgotPasswordObject = {
       email: email,
       otp: otp,
-      expireAt: Date.now()
-    }
+      // store a Date in the future so we can explicitly check expiry
+      expireAt: new Date(Date.now() + 3 * 60 * 1000)
+    };
 
     const forgotPassword = new ForgotPassword(forgotPasswordObject);
     await forgotPassword.save();
 
-    //Gửi mã OTP qua email
+    // Gửi mã OTP qua email (await so failures are handled)
     const subject = `Mã OTP xác minh lấy lại mật khẩu`;
-    const html = `
-    Mã OTP xác minh lấy lại mật khẩu là <b>${otp}</b>. Thời hạn sử dụng là 3 phút. Lưu ý không được để lộ mã OTP.
-    `;
+    const html = `Mã OTP xác minh lấy lại mật khẩu là <b>${otp}</b>. Thời hạn sử dụng là 3 phút. Lưu ý không được để lộ mã OTP.`;
 
-    sendMailHelper.sendMail(email, subject, html);
+    try {
+      await sendMailHelper.sendMail(email, subject, html);
+    } catch (mailErr) {
+      // remove the OTP record if email fails to send to avoid orphaned tokens
+      try { await ForgotPassword.deleteOne({ _id: forgotPassword._id }); } catch (_) {}
+      return res.status(500).json({ success: false, message: 'Gửi email thất bại, vui lòng thử lại', error: mailErr.message || mailErr });
+    }
     
     res.json({
       success: true,
@@ -317,29 +158,27 @@ module.exports.otpPasswordPost = async (req, res) => {
 
     const result = await ForgotPassword.findOne({
       email: email,
-      otp: otp
+      otp: otp,
+      expireAt: { $gt: new Date() } // ensure OTP not expired
     });
-    
-    if(!result){
-      return res.status(400).json({
-        success: false,
-        message: "Sai OTP"
-      });
+
+    if (!result) {
+      return res.status(400).json({ success: false, message: 'Sai OTP hoặc đã hết hạn' });
     }
-    
-    const user = await User.findOne({
-      email: email
-    });
-    
-    res.cookie("tokenUser", user.tokenUser, getTokenCookieOptions());
-    
-    res.json({
-      success: true,
-      message: "Xác thực OTP thành công",
-      data: {
-        tokenUser: user.tokenUser
-      }
-    });
+
+    const user = await User.findOne({ email: email });
+    if (!user) {
+      // remove used OTP to avoid reuse
+      try { await ForgotPassword.deleteOne({ _id: result._id }); } catch (_) {}
+      return res.status(400).json({ success: false, message: 'Tài khoản không tồn tại' });
+    }
+
+    // Invalidate OTP after successful verification
+    try { await ForgotPassword.deleteOne({ _id: result._id }); } catch (_) {}
+
+    res.cookie('tokenUser', user.tokenUser, getDefaultCookieOptions());
+
+    res.json({ success: true, message: 'Xác thực OTP thành công', data: { tokenUser: user.tokenUser } });
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -354,11 +193,17 @@ module.exports.resetPasswordPost = async (req, res) => {
   try {
     const password = req.body.password;
     
-    await User.updateOne({
-      tokenUser: req.cookies.tokenUser
-    },{
-      password: md5(password)
-    });
+  // Accept tokenUser from cookie, or as a fallback from request body or header.
+  // This helps in development when SameSite cookie rules prevent the browser
+  // from sending the httpOnly cookie on cross-port requests.
+  const tokenUser = req.cookies?.tokenUser || req.body?.tokenUser || req.headers['x-token-user'];
+  if (!tokenUser) return res.status(400).json({ success: false, message: 'Thiếu thông tin xác thực' });
+
+  const user = await User.findOne({ tokenUser: tokenUser });
+  if (!user) return res.status(400).json({ success: false, message: 'Người dùng không tồn tại hoặc phiên đã hết hạn' });
+
+  user.password = await bcrypt.hash(password, 10);
+  await user.save();
     
     res.json({
       success: true,

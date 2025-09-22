@@ -9,7 +9,6 @@ module.exports.index = async (req, res) => {
       deleted: false,
       status: "active"
     }).limit(6);
-    console.log("dffffffffffffffffffff",productsFeatured);
     const newProductsFeatured = productsHelper.priceNewProducts(productsFeatured);
     
     //Hiển thị danh sách sản phẩm mới nhất

@@ -1,24 +1,18 @@
 const mongoose = require("mongoose");
 
 const roomChatSchema = new mongoose.Schema({
-    title: String,
-    typeRoom: String,
+    title: { type: String, required: true },
+    typeRoom: { type: String, enum: ['private','public','group','support'], default: 'private' },
     avatar: String,
-    status: String,
+    status: { type: String, enum: ['active','inactive'], default: 'active' },
     users: [{
-        user_id: String,
-        role: String
+        user_id: { type: mongoose.Schema.Types.Mixed, ref: 'User' },
+        role: { type: String }
     }],
-    deleted: {
-        type: Boolean,
-        default: false
-    },
+    deleted: { type: Boolean, default: false },
     deletedAt: Date,
-    },
-    {timestamps:true}
-    
-    );
+}, { timestamps: true });
 
-const RoomChat = mongoose.model("RoomChat",roomChatSchema,"rooms-chat");
+const RoomChat = mongoose.model("RoomChat", roomChatSchema, "rooms-chat");
 
 module.exports = RoomChat;

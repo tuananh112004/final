@@ -19,10 +19,33 @@ const commentSchema = new mongoose.Schema({
         max: 5,
         default: 5
     },
-    parent_id: {
-        type: String,
-        default: null
-    },
+        parent_id: {
+            type: String,
+            default: null
+        },
+        // Updated fields
+        content: {
+            type: String,
+            required: true,
+            minlength: 1,
+            maxlength: 2000
+        },
+        product_id: {
+            type: mongoose.Schema.Types.Mixed,
+            ref: 'Product',
+            required: true
+        },
+        user_id: {
+            type: mongoose.Schema.Types.Mixed,
+            ref: 'User',
+            required: true
+        },
+        rating: {
+            type: Number,
+            min: 1,
+            max: 5,
+            default: 5
+        },
     status: {
         type: String,
         default: "active"

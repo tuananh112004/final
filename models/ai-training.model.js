@@ -25,10 +25,10 @@ const aiTrainingSchema = new mongoose.Schema({
     
     // Metadata AI
     ai: {
-        intent: String,           // Ý định của user
-        entities: [String],       // Các entity được nhận diện
-        confidence: Number,       // Độ tin cậy
-        trainingScore: Number     // Điểm training
+        intent: { type: String },
+        entities: { type: [String], default: [] },
+        confidence: { type: Number, min: 0, max: 1 },
+        trainingScore: { type: Number, min: 0, max: 100 }
     },
     
     // Trạng thái và cải thiện

@@ -13,38 +13,39 @@ const posRoutes = require("./pos.route");
 const chatbotRoutes = require("./chatbot.route");
 const authMiddleware = require("../../middlewares/admin/auth.middleware");
 const authController = require("../../controllers/admin/auth.controller");
-
+const statisticRoutes = require("./statistic.route");
+const orderRoutes = require('./order.route');
+const routeErrorHandler = require('../../middlewares/routeErrorHandler');
 module.exports = (app) => {
     const PATH_ADMIN = "/" + systemConfig.prefixAdmin;
 
     app.get(PATH_ADMIN, authController.login)
 
-    app.use(PATH_ADMIN + "/dashboard", authMiddleware.requireAuth, dashboardRoutes);
+    app.use(PATH_ADMIN + "/dashboard", authMiddleware.requireAuth, routeErrorHandler(dashboardRoutes));
 
-    app.use(PATH_ADMIN + "/products", authMiddleware.requireAuth, productRoutes);
+    app.use(PATH_ADMIN + "/products", authMiddleware.requireAuth, routeErrorHandler(productRoutes));
 
-    app.use(PATH_ADMIN + "/products-category", authMiddleware.requireAuth, productCategoryRoutes);
+    app.use(PATH_ADMIN + "/products-category", authMiddleware.requireAuth, routeErrorHandler(productCategoryRoutes));
 
-    app.use(PATH_ADMIN + "/roles", authMiddleware.requireAuth, roleRoutes);
+    app.use(PATH_ADMIN + "/roles", authMiddleware.requireAuth, routeErrorHandler(roleRoutes));
 
-    app.use(PATH_ADMIN + "/accounts", authMiddleware.requireAuth, accountRoutes);
+    app.use(PATH_ADMIN + "/accounts", authMiddleware.requireAuth, routeErrorHandler(accountRoutes));
 
-    app.use(PATH_ADMIN + "/auth", authRoutes);
+    app.use(PATH_ADMIN + "/auth", routeErrorHandler(authRoutes));
 
-    app.use(PATH_ADMIN + "/my-account", authMiddleware.requireAuth, myAccountRoutes);
+    app.use(PATH_ADMIN + "/my-account", authMiddleware.requireAuth, routeErrorHandler(myAccountRoutes));
 
-    app.use(PATH_ADMIN + "/settings", authMiddleware.requireAuth, settingRoutes);
+    app.use(PATH_ADMIN + "/settings", authMiddleware.requireAuth, routeErrorHandler(settingRoutes));
 
-    app.use(PATH_ADMIN + "/chat", authMiddleware.requireAuth, chatRoutes);
+    app.use(PATH_ADMIN + "/chat", authMiddleware.requireAuth, routeErrorHandler(chatRoutes));
 
-    app.use(PATH_ADMIN + "/chatbot", authMiddleware.requireAuth, chatbotRoutes);
+    app.use(PATH_ADMIN + "/chatbot", authMiddleware.requireAuth, routeErrorHandler(chatbotRoutes));
 
-    app.use(PATH_ADMIN + "/comments", authMiddleware.requireAuth, commentRoutes);
+    app.use(PATH_ADMIN + "/comments", authMiddleware.requireAuth, routeErrorHandler(commentRoutes));
 
-    app.use(PATH_ADMIN + "/pos", authMiddleware.requireAuth, posRoutes);
+    app.use(PATH_ADMIN + "/pos", authMiddleware.requireAuth, routeErrorHandler(posRoutes));
 
-    const statisticRoutes = require("./statistic.route");
-    app.use(PATH_ADMIN + "/statistic", authMiddleware.requireAuth, statisticRoutes);
+    app.use(PATH_ADMIN + "/statistic", authMiddleware.requireAuth, routeErrorHandler(statisticRoutes));
 
-    app.use(PATH_ADMIN + "/order", authMiddleware.requireAuth, require('./order.route'));
+    app.use(PATH_ADMIN + "/order", authMiddleware.requireAuth, routeErrorHandler(orderRoutes));
 }

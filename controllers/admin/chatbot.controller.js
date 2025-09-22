@@ -1,54 +1,77 @@
+const mongoose = require('mongoose');
 const Chatbot = require('../../models/chatbot.model');
 const AITraining = require('../../models/ai-training.model');
 const Product = require('../../models/product.model');
 const ProductCategory = require('../../models/product-category.model');
 
+// Validation helpers
+function sanitizeString(value){
+    return (typeof value === 'string') ? value.trim() : '';
+}
+function isPositiveInt(v){
+    const n = Number(v);
+    return Number.isInteger(n) && n > 0;
+}
+function isValidStatus(v){
+    return ['active','completed','archived'].includes(v);
+}
+function isValidTrainingType(v){
+    return ['product','category','faq','intent','response'].includes(v);
+}
+function isValidFormat(v){
+    return ['json','csv'].includes(String(v || '').toLowerCase());
+}
+function isValidDateString(v){
+    if(!v) return false;
+    const d = new Date(v);
+    return !isNaN(d.getTime());
+}
+function sendBadRequest(res, field, message){
+    return res.status(400).json({ success: false, field, message });
+}
+
 class AdminChatbotController {
     // Dashboard - Thống kê tổng quan
     async getDashboard(req, res) {
         try {
-            const [
-                totalSessions,
-                activeSessions,
-                totalMessages,
-                totalTrainingData,
-                recentChats,
-                popularIntents,
-                userSatisfaction
-            ] = await Promise.all([
-                Chatbot.countDocuments(),
-                Chatbot.countDocuments({ status: 'active' }),
-                Chatbot.aggregate([
-                    { $unwind: '$messages' },
-                    { $count: 'total' }
-                ]),
-                AITraining.countDocuments(),
-                Chatbot.find({ status: 'active' })
-                    .sort({ updatedAt: -1 })
-                    .limit(5)
-                    .populate('userId', 'username email'),
-                Chatbot.aggregate([
-                    { $unwind: '$messages' },
-                    { $match: { 'messages.role': 'assistant' } },
-                    { $group: { _id: '$messages.metadata.intent', count: { $sum: 1 } } },
-                    { $sort: { count: -1 } },
-                    { $limit: 5 }
-                ]),
-                Chatbot.aggregate([
-                    { $match: { 'feedback.rating': { $exists: true } } },
-                    { $group: { _id: null, avgRating: { $avg: '$feedback.rating' } } }
-                ])
+            // Use aggregation $facet to compute multiple metrics in one pipeline
+            const facetPipeline = [
+                {
+                    $facet: {
+                        totalSessions: [ { $count: 'count' } ],
+                        activeSessions: [ { $match: { status: 'active' } }, { $count: 'count' } ],
+                        totalMessages: [ { $unwind: '$messages' }, { $count: 'count' } ],
+                        recentChats: [ { $match: { status: 'active' } }, { $sort: { updatedAt: -1 } }, { $limit: 5 },
+                            { $lookup: { from: 'users', localField: 'userId', foreignField: '_id', as: 'user' } },
+                            { $addFields: { user: { $arrayElemAt: ['$user', 0] } } },
+                            { $project: { sessionId: 1, updatedAt: 1, 'user._id': 1, 'user.email': 1, 'user.fullName': 1 } }
+                        ],
+                        popularIntents: [ { $unwind: '$messages' }, { $match: { 'messages.role': 'assistant' } }, { $group: { _id: '$messages.metadata.intent', count: { $sum: 1 } } }, { $sort: { count: -1 } }, { $limit: 5 } ],
+                        userSatisfaction: [ { $match: { 'feedback.rating': { $exists: true } } }, { $group: { _id: null, avgRating: { $avg: '$feedback.rating' } } } ]
+                    }
+                }
+            ];
+
+            const [facetResult, totalTrainingData] = await Promise.all([
+                Chatbot.aggregate(facetPipeline),
+                AITraining.countDocuments()
             ]);
 
-            const totalMessagesCount = totalMessages[0]?.total || 0;
-            const avgRating = userSatisfaction[0]?.avgRating || 0;
+            const facet = facetResult && facetResult[0] ? facetResult[0] : {};
+
+            const totalSessions = (facet.totalSessions && facet.totalSessions[0] && facet.totalSessions[0].count) || 0;
+            const activeSessions = (facet.activeSessions && facet.activeSessions[0] && facet.activeSessions[0].count) || 0;
+            const totalMessages = (facet.totalMessages && facet.totalMessages[0] && facet.totalMessages[0].count) || 0;
+            const recentChats = facet.recentChats || [];
+            const popularIntents = facet.popularIntents || [];
+            const avgRating = (facet.userSatisfaction && facet.userSatisfaction[0] && facet.userSatisfaction[0].avgRating) || 0;
 
             res.json({
                 success: true,
                 data: {
                     totalSessions,
                     activeSessions,
-                    totalMessages: totalMessagesCount,
+                    totalMessages,
                     totalTrainingData,
                     recentChats,
                     popularIntents,
@@ -57,16 +80,18 @@ class AdminChatbotController {
             });
         } catch (error) {
             console.error('Error getting chatbot dashboard:', error);
-            res.status(500).json({
-                success: false,
-                message: 'Failed to get dashboard data'
-            });
+            res.status(500).json({ success: false, message: 'Failed to get dashboard data' });
         }
     }
 
     // Danh sách các session chat
     async getChatSessions(req, res) {
-        try {
+    // validate inputs
+    const page = req.query.page || 1;
+    const limit = req.query.limit || 20;
+    if (!isPositiveInt(page) || !isPositiveInt(limit)) return sendBadRequest(res, 'pagination', 'Invalid page/limit');
+
+    try {
             const { page = 1, limit = 20, status, userId } = req.query;
             const skip = (page - 1) * limit;
 
@@ -105,7 +130,11 @@ class AdminChatbotController {
 
     // Chi tiết session chat
     async getChatSession(req, res) {
-        try {
+    // validate sessionId
+    const sessionId = sanitizeString(req.params.sessionId);
+    if (!sessionId) return sendBadRequest(res, 'sessionId', 'sessionId is required');
+
+    try {
             const { sessionId } = req.params;
 
             const session = await Chatbot.findOne({ sessionId })
@@ -133,9 +162,11 @@ class AdminChatbotController {
 
     // Xóa session chat
     async deleteChatSession(req, res) {
-        try {
-            const { sessionId } = req.params;
+        // validate sessionId
+        const sessionId = sanitizeString(req.params.sessionId);
+        if (!sessionId) return sendBadRequest(res, 'sessionId', 'sessionId is required');
 
+        try {
             const session = await Chatbot.findOne({ sessionId });
             if (!session) {
                 return res.status(404).json({
@@ -161,7 +192,12 @@ class AdminChatbotController {
 
     // Quản lý training data
     async getTrainingData(req, res) {
-        try {
+    // validate pagination and filters
+    const page = req.query.page || 1;
+    const limit = req.query.limit || 20;
+    if (!isPositiveInt(page) || !isPositiveInt(limit)) return sendBadRequest(res, 'pagination', 'Invalid page/limit');
+
+    try {
             const { page = 1, limit = 20, type, status } = req.query;
             const skip = (page - 1) * limit;
 
@@ -199,15 +235,14 @@ class AdminChatbotController {
 
     // Tạo training data mới
     async createTrainingData(req, res) {
-        try {
-            const { type, input, output, variations, keywords, intent, entities } = req.body;
+    // validate body
+    const type = sanitizeString(req.body.type);
+    const input = sanitizeString(req.body.input);
+    const output = sanitizeString(req.body.output);
+    if (!type || !input || !output) return sendBadRequest(res, 'body', 'type/input/output are required');
+    if (!isValidTrainingType(type)) return sendBadRequest(res, 'type', 'Invalid training type');
 
-            if (!type || !input || !output) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Type, input, and output are required'
-                });
-            }
+    try {
 
             const trainingData = new AITraining({
                 type,
@@ -243,8 +278,11 @@ class AdminChatbotController {
 
     // Cập nhật training data
     async updateTrainingData(req, res) {
+        // validate id
+        const id = sanitizeString(req.params.id);
+        if (!mongoose.Types.ObjectId.isValid(id)) return sendBadRequest(res, 'id', 'Invalid id');
+
         try {
-            const { id } = req.params;
             const updateData = req.body;
 
             const trainingData = await AITraining.findByIdAndUpdate(
@@ -276,9 +314,11 @@ class AdminChatbotController {
 
     // Xóa training data
     async deleteTrainingData(req, res) {
-        try {
-            const { id } = req.params;
+        // validate id
+        const id = sanitizeString(req.params.id);
+        if (!mongoose.Types.ObjectId.isValid(id)) return sendBadRequest(res, 'id', 'Invalid id');
 
+        try {
             const trainingData = await AITraining.findByIdAndDelete(id);
             if (!trainingData) {
                 return res.status(404).json({
@@ -302,15 +342,25 @@ class AdminChatbotController {
 
     // Tự động tạo training data từ sản phẩm
     async generateTrainingFromProducts(req, res) {
+        // Use bulk operations to avoid N+1 queries
         try {
-            const products = await Product.find({ deleted: false, status: 'active' })
-                .populate('product_category_id', 'title');
+            const products = await Product.find({ deleted: false, status: 'active' }).populate('product_category_id', 'title').lean();
 
-            let createdCount = 0;
-            let updatedCount = 0;
+            const productIds = products.map(p => p._id.toString());
+            const existingTrainings = await AITraining.find({ type: 'product', 'reference.productId': { $in: productIds } }).lean();
+
+            const trainingsByProduct = {};
+            for (const t of existingTrainings) {
+                const pid = t.reference?.productId || '';
+                trainingsByProduct[pid] = trainingsByProduct[pid] || [];
+                trainingsByProduct[pid].push(t);
+            }
+
+            const bulkOps = [];
+            let createdCount = 0, updatedCount = 0;
 
             for (const product of products) {
-                // Tạo training data cho tìm kiếm sản phẩm
+                const pid = product._id.toString();
                 const searchVariations = [
                     `tìm ${product.title}`,
                     `mua ${product.title}`,
@@ -319,14 +369,16 @@ class AdminChatbotController {
                     `có ${product.title} không`
                 ];
 
+                const existingForProduct = trainingsByProduct[pid] || [];
+
                 for (const variation of searchVariations) {
-                    const existing = await AITraining.findOne({
-                        'content.input': { $regex: variation, $options: 'i' },
-                        type: 'product'
-                    });
+                    const existing = existingForProduct.find(t =>
+                        (t.content.input || '').toLowerCase() === variation.toLowerCase() ||
+                        (t.content.variations || []).some(v => v.toLowerCase() === variation.toLowerCase())
+                    );
 
                     if (!existing) {
-                        const trainingData = new AITraining({
+                        const trainingDoc = {
                             type: 'product',
                             content: {
                                 input: variation,
@@ -335,54 +387,54 @@ class AdminChatbotController {
                                 keywords: [product.title, 'tìm', 'mua', 'giá', 'hàng']
                             },
                             reference: {
-                                productId: product._id.toString(),
+                                productId: pid,
                                 categoryId: product.product_category_id?._id?.toString() || '',
                                 source: 'auto-generated'
                             },
-                            ai: {
-                                intent: 'product_search',
-                                entities: ['product_name'],
-                                confidence: 0.9,
-                                trainingScore: 0.8
-                            }
-                        });
-
-                        await trainingData.save();
+                            ai: { intent: 'product_search', entities: ['product_name'], confidence: 0.9, trainingScore: 0.8 },
+                            status: 'active'
+                        };
+                        bulkOps.push({ insertOne: { document: trainingDoc } });
                         createdCount++;
                     } else {
-                        // Cập nhật training data hiện có
-                        if (!existing.content.variations.includes(variation)) {
-                            existing.content.variations.push(variation);
-                            await existing.save();
+                        const already = (existing.content.variations || []).some(v => v.toLowerCase() === variation.toLowerCase());
+                        if (!already) {
+                            bulkOps.push({ updateOne: { filter: { _id: existing._id }, update: { $push: { 'content.variations': variation } } } });
                             updatedCount++;
                         }
                     }
                 }
             }
 
-            res.json({
-                success: true,
-                message: `Generated ${createdCount} new training data and updated ${updatedCount} existing ones`,
-                data: { created: createdCount, updated: updatedCount }
-            });
+            if (bulkOps.length) await AITraining.bulkWrite(bulkOps, { ordered: false });
+
+            res.json({ success: true, message: `Generated ${createdCount} new training data and updated ${updatedCount} existing ones`, data: { created: createdCount, updated: updatedCount } });
         } catch (error) {
             console.error('Error generating training data:', error);
-            res.status(500).json({
-                success: false,
-                message: 'Failed to generate training data'
-            });
+            res.status(500).json({ success: false, message: 'Failed to generate training data' });
         }
     }
 
     // Tự động tạo training data từ danh mục
     async generateTrainingFromCategories(req, res) {
+        // bulk approach similar to products
         try {
-            const categories = await ProductCategory.find({ deleted: false, status: 'active' });
+            const categories = await ProductCategory.find({ deleted: false, status: 'active' }).lean();
+            const categoryIds = categories.map(c => c._id.toString());
+            const existing = await AITraining.find({ type: 'category', 'reference.categoryId': { $in: categoryIds } }).lean();
 
-            let createdCount = 0;
-            let updatedCount = 0;
+            const byCategory = {};
+            for (const t of existing) {
+                const cid = t.reference?.categoryId || '';
+                byCategory[cid] = byCategory[cid] || [];
+                byCategory[cid].push(t);
+            }
+
+            const bulkOps = [];
+            let createdCount = 0, updatedCount = 0;
 
             for (const category of categories) {
+                const cid = category._id.toString();
                 const variations = [
                     `danh mục ${category.title}`,
                     `xem ${category.title}`,
@@ -391,148 +443,70 @@ class AdminChatbotController {
                     `loại ${category.title}`
                 ];
 
+                const existingForCat = byCategory[cid] || [];
                 for (const variation of variations) {
-                    const existing = await AITraining.findOne({
-                        'content.input': { $regex: variation, $options: 'i' },
-                        type: 'category'
-                    });
-
-                    if (!existing) {
-                        const trainingData = new AITraining({
+                    const existingVar = existingForCat.find(t => (t.content.input || '').toLowerCase() === variation.toLowerCase() || (t.content.variations || []).some(v => v.toLowerCase() === variation.toLowerCase()));
+                    if (!existingVar) {
+                        bulkOps.push({ insertOne: { document: {
                             type: 'category',
-                            content: {
-                                input: variation,
-                                output: `Danh mục "${category.title}": ${category.description || 'Không có mô tả'}. Bạn có thể xem các sản phẩm trong danh mục này.`,
-                                variations: [variation],
-                                keywords: [category.title, 'danh mục', 'loại', 'sản phẩm']
-                            },
-                            reference: {
-                                categoryId: category._id.toString(),
-                                source: 'auto-generated'
-                            },
-                            ai: {
-                                intent: 'category_info',
-                                entities: ['category_name'],
-                                confidence: 0.9,
-                                trainingScore: 0.8
-                            }
-                        });
-
-                        await trainingData.save();
+                            content: { input: variation, output: `Danh mục "${category.title}": ${category.description || 'Không có mô tả'}. Bạn có thể xem các sản phẩm trong danh mục này.`, variations: [variation], keywords: [category.title, 'danh mục', 'loại', 'sản phẩm'] },
+                            reference: { categoryId: cid, source: 'auto-generated' }, ai: { intent: 'category_info', entities: ['category_name'], confidence: 0.9, trainingScore: 0.8 }, status: 'active'
+                        } } });
                         createdCount++;
                     } else {
-                        if (!existing.content.variations.includes(variation)) {
-                            existing.content.variations.push(variation);
-                            await existing.save();
-                            updatedCount++;
-                        }
+                        const already = (existingVar.content.variations || []).some(v => v.toLowerCase() === variation.toLowerCase());
+                        if (!already) { bulkOps.push({ updateOne: { filter: { _id: existingVar._id }, update: { $push: { 'content.variations': variation } } } }); updatedCount++; }
                     }
                 }
             }
 
-            res.json({
-                success: true,
-                message: `Generated ${createdCount} new category training data and updated ${updatedCount} existing ones`,
-                data: { created: createdCount, updated: updatedCount }
-            });
+            if (bulkOps.length) await AITraining.bulkWrite(bulkOps, { ordered: false });
+
+            res.json({ success: true, message: `Generated ${createdCount} new category training data and updated ${updatedCount} existing ones`, data: { created: createdCount, updated: updatedCount } });
         } catch (error) {
             console.error('Error generating category training data:', error);
-            res.status(500).json({
-                success: false,
-                message: 'Failed to generate category training data'
-            });
+            res.status(500).json({ success: false, message: 'Failed to generate category training data' });
         }
     }
 
     // Thống kê chi tiết
     async getDetailedStats(req, res) {
+        // validate dates if provided
+        const { startDate, endDate } = req.query;
+        if ((startDate && !isValidDateString(startDate)) || (endDate && !isValidDateString(endDate))) return sendBadRequest(res, 'date', 'Invalid startDate or endDate');
+
         try {
-            const { startDate, endDate } = req.query;
-
             const dateFilter = {};
-            if (startDate && endDate) {
-                dateFilter.createdAt = {
-                    $gte: new Date(startDate),
-                    $lte: new Date(endDate)
-                };
-            }
+            if (startDate && endDate) dateFilter.createdAt = { $gte: new Date(startDate), $lte: new Date(endDate) };
 
-            const [
-                dailyStats,
-                intentStats,
-                userStats,
-                feedbackStats
-            ] = await Promise.all([
-                // Thống kê theo ngày
+            const [dailyStats, intentStats, userStats, feedbackStats] = await Promise.all([
                 Chatbot.aggregate([
                     { $match: dateFilter },
-                    {
-                        $group: {
-                            _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
-                            sessions: { $sum: 1 },
-                            messages: { $sum: { $size: "$messages" } }
-                        }
-                    },
+                    { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, sessions: { $sum: 1 }, messages: { $sum: { $size: "$messages" } } } },
                     { $sort: { _id: 1 } }
                 ]),
-
-                // Thống kê theo intent
                 Chatbot.aggregate([
                     { $unwind: '$messages' },
                     { $match: { 'messages.role': 'assistant' } },
-                    {
-                        $group: {
-                            _id: '$messages.metadata.intent',
-                            count: { $sum: 1 },
-                            avgConfidence: { $avg: '$messages.metadata.confidence' }
-                        }
-                    },
+                    { $group: { _id: '$messages.metadata.intent', count: { $sum: 1 }, avgConfidence: { $avg: '$messages.metadata.confidence' } } },
                     { $sort: { count: -1 } }
                 ]),
-
-                // Thống kê theo user
                 Chatbot.aggregate([
                     { $match: { ...dateFilter, userId: { $exists: true, $ne: null } } },
-                    {
-                        $group: {
-                            _id: '$userId',
-                            sessions: { $sum: 1 },
-                            messages: { $sum: { $size: "$messages" } }
-                        }
-                    },
+                    { $group: { _id: '$userId', sessions: { $sum: 1 }, messages: { $sum: { $size: "$messages" } } } },
                     { $sort: { sessions: -1 } },
                     { $limit: 10 }
                 ]),
-
-                // Thống kê feedback
                 Chatbot.aggregate([
                     { $match: { ...dateFilter, 'feedback.rating': { $exists: true } } },
-                    {
-                        $group: {
-                            _id: null,
-                            avgRating: { $avg: '$feedback.rating' },
-                            totalFeedback: { $sum: 1 },
-                            helpfulCount: { $sum: { $cond: ['$feedback.helpful', 1, 0] } }
-                        }
-                    }
+                    { $group: { _id: null, avgRating: { $avg: '$feedback.rating' }, totalFeedback: { $sum: 1 }, helpfulCount: { $sum: { $cond: ['$feedback.helpful', 1, 0] } } } }
                 ])
             ]);
 
-            res.json({
-                success: true,
-                data: {
-                    dailyStats,
-                    intentStats,
-                    userStats,
-                    feedbackStats: feedbackStats[0] || {}
-                }
-            });
+            res.json({ success: true, data: { dailyStats, intentStats, userStats, feedbackStats: feedbackStats[0] || {} } });
         } catch (error) {
             console.error('Error getting detailed stats:', error);
-            res.status(500).json({
-                success: false,
-                message: 'Failed to get detailed statistics'
-            });
+            res.status(500).json({ success: false, message: 'Failed to get detailed statistics' });
         }
     }
 

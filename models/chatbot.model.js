@@ -11,6 +11,11 @@ const chatbotSchema = new mongoose.Schema({
         type: String,
         default: null
     },
+    userId: {
+        type: mongoose.Schema.Types.Mixed,
+        ref: 'User',
+        default: null
+    },
     
     // Nội dung chat
     messages: [{
@@ -27,11 +32,11 @@ const chatbotSchema = new mongoose.Schema({
             type: Date,
             default: Date.now
         },
-        metadata: {
-            productId: String,
-            categoryId: String,
+            metadata: {
+            productId: { type: mongoose.Schema.Types.Mixed, ref: 'Product' },
+            categoryId: { type: mongoose.Schema.Types.Mixed, ref: 'ProductCategory' },
             intent: String,
-            confidence: Number
+            confidence: { type: Number, min: 0, max: 1 }
         }
     }],
     

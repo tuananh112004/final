@@ -64,6 +64,7 @@ module.exports.index = async (req, res) => {
       }
     });
   } catch (error) {
+    console.error("roomsChat.controller.js [index] error:", error);
     res.status(500).json({
       success: false,
       message: "Lỗi server",
@@ -82,6 +83,7 @@ module.exports.create = async (req, res) => {
       redirect: "/api/rooms-chat"
     });
   } catch (error) {
+    console.error("roomsChat.controller.js [create] error:", error);
     res.status(500).json({
       success: false,
       message: "Lỗi server",
@@ -100,6 +102,7 @@ module.exports.createPost = async (req, res) => {
       redirect: "/api/rooms-chat"
     });
   } catch (error) {
+    console.error("roomsChat.controller.js [createPost] error:", error);
     res.status(500).json({
       success: false,
       message: "Lỗi server",

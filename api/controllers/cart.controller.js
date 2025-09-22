@@ -1,6 +1,9 @@
+const mongoose = require('mongoose');
 const Cart = require("../../models/cart.model");
 const Product = require("../../models/product.model");
 const productsHelper = require("../../helper/product");
+const { getCartCookieOptions } = require("../../helper/cookies");
+const logger = require('../../helper/logger');
 
 // [POST] /api/cart/add/:productId
 module.exports.addPost = async (req, res) => {
@@ -9,11 +12,21 @@ module.exports.addPost = async (req, res) => {
     const productId = req.params.productId; // keep as string to match Cart schema
     const quantity = parseInt(req.body.quantity);
 
+    if (!productId || !mongoose.Types.ObjectId.isValid(String(productId))) {
+      return res.status(400).json({ success: false, message: "productId không hợp lệ" });
+    }
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      return res.status(400).json({ success: false, message: "Số lượng không hợp lệ" });
+    }
+
+    // ensure product exists and is active
+    const productExists = await Product.findOne({ _id: productId, deleted: false, status: 'active' });
+    if (!productExists) return res.status(404).json({ success: false, message: 'Sản phẩm không tồn tại' });
+
     if (!cartId) {
       const newCart = new Cart();
       await newCart.save();
-      const expiresTime = 1000 * 60 * 60 * 24 * 365;
-      res.cookie("cartId", newCart.id, { expires: new Date(Date.now() + expiresTime) });
+            res.cookie("cartId", newCart.id, getCartCookieOptions());
       cartId = newCart.id;
     }
 
@@ -22,8 +35,7 @@ module.exports.addPost = async (req, res) => {
     if (!cart) {
       cart = new Cart();
       await cart.save();
-      const expiresTime = 1000 * 60 * 60 * 24 * 365;
-      res.cookie("cartId", cart.id, { expires: new Date(Date.now() + expiresTime) });
+            res.cookie("cartId", cart.id, getCartCookieOptions());
     }
 
     const existingItem = cart.products.find(p => String(p.product_id) === String(productId));
@@ -34,31 +46,28 @@ module.exports.addPost = async (req, res) => {
       cart.products.push({ product_id: String(productId), quantity });
     }
 
-    await cart.save();
+  await cart.save();
+  logger.info('Cart updated', { cartId, addedProduct: productId, quantity });
 
     res.json({
       success: true,
       message: "Thêm sản phẩm vào giỏ hàng thành công!"
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "Lỗi server",
-      error: error.message
-    });
+    logger.error('Error in cart.addPost', error);
+    res.status(500).json({ success: false, message: "Lỗi server", error: error.message });
   }
 };
 
 // [GET] /api/cart
 module.exports.cart = async (req, res) => {
   try {
-    let cart = await Cart.findOne({ _id: req.cookies.cartId });
+  let cart = await Cart.findOne({ _id: req.cookies.cartId });
 
     if (!cart) {
       cart = new Cart();
       await cart.save();
-      const expiresTime = 1000 * 60 * 60 * 24 * 365;
-      res.cookie("cartId", cart.id, { expires: new Date(Date.now() + expiresTime) });
+      res.cookie("cartId", cart.id, getCartCookieOptions());
     }
 
     if (cart.products && cart.products.length > 0) {
@@ -94,11 +103,8 @@ module.exports.cart = async (req, res) => {
       data: { cart }
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "Lỗi server",
-      error: error.message
-    });
+    logger.error('Error in cart.cart', error);
+    res.status(500).json({ success: false, message: "Lỗi server", error: error.message });
   }
 };
 
@@ -108,21 +114,21 @@ module.exports.delete = async (req, res) => {
     const cartId = req.cookies.cartId;
     const productId = req.params.productId;
 
-    await Cart.updateOne(
-      { _id: cartId },
-      { $pull: { products: { product_id: String(productId) } } }
-    );
+    if (!productId || !mongoose.Types.ObjectId.isValid(String(productId))) {
+      return res.status(400).json({ success: false, message: "productId không hợp lệ" });
+    }
+
+  await Cart.updateOne({ _id: cartId }, { $pull: { products: { product_id: String(productId) } } });
+
+  logger.info('Cart product removed', { cartId, productId });
 
     res.json({
       success: true,
       message: "Đã xóa sản phẩm khỏi giỏ hàng!"
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "Lỗi server",
-      error: error.message
-    });
+    logger.error('Error in cart.delete', error);
+    res.status(500).json({ success: false, message: "Lỗi server", error: error.message });
   }
 };
 
@@ -130,31 +136,29 @@ module.exports.delete = async (req, res) => {
 module.exports.update = async (req, res) => {
   try {
     let cartId = req.cookies.cartId;
-    const productId = req.params.productId;
+  const productId = req.params.productId;
     const quantity = parseInt(req.params.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      return res.status(400).json({ success: false, message: 'Số lượng không hợp lệ' });
+    }
 
     if (!cartId) {
       const newCart = new Cart();
       await newCart.save();
-      const expiresTime = 1000 * 60 * 60 * 24 * 365;
-      res.cookie("cartId", newCart.id, { expires: new Date(Date.now() + expiresTime) });
+            res.cookie("cartId", newCart.id, getCartCookieOptions());
       cartId = newCart.id;
     }
 
-    await Cart.updateOne(
-      { _id: cartId, 'products.product_id': String(productId) },
-      { $set: { 'products.$.quantity': quantity } }
-    );
+  await Cart.updateOne({ _id: cartId, 'products.product_id': String(productId) }, { $set: { 'products.$.quantity': quantity } });
+
+  logger.info('Cart quantity updated', { cartId, productId, quantity });
 
     res.json({
       success: true,
       message: "Cập nhật số lượng thành công"
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "Lỗi server",
-      error: error.message
-    });
+    logger.error('Error in cart.update', error);
+    res.status(500).json({ success: false, message: "Lỗi server", error: error.message });
   }
 };

@@ -1,29 +1,24 @@
 const mongoose = require("mongoose");
 
 const OrderSchema = new mongoose.Schema({
-    // user_id: String,
-    cart_id: String,
-    userInfo:{
-        fullName: String,
-        phone: String,
-        address: String
+    cart_id: { type: mongoose.Schema.Types.Mixed, ref: 'Cart' },
+    userInfo: {
+        fullName: { type: String, required: true },
+        phone: { type: String, required: true },
+        address: { type: String, required: true }
     },
-    status: { type: String, default: 'pending' },
-    products:[{
-        product_id: String,
-        price: Number,
-        discountPercentage: Number,
-        quantity: Number,
+    status: { type: String, enum: ['pending','cod_pending','shipped','vnpay_pending','paid','cancelled'], default: 'pending' },
+    products: [{
+    product_id: { type: mongoose.Schema.Types.Mixed, ref: 'Product' },
+        price: { type: Number, min: 0 },
+        discountPercentage: { type: Number, min: 0, max: 100 },
+        quantity: { type: Number, min: 1 },
         title: String,
         thumbnail: String
     }],
-    totalAmount: { type: Number, default: 0 },
+    totalAmount: { type: Number, min: 0, default: 0 }
+}, { timestamps: true });
 
-    },
-    {timestamps:true}
-    
-    );
-
-const Order = mongoose.model("Order",OrderSchema,"orders");
+const Order = mongoose.model("Order", OrderSchema, "orders");
 
 module.exports = Order;
